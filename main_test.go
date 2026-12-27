@@ -3,8 +3,11 @@ package main
 import (
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,6 +61,18 @@ func TestShareThroughTunnel(t *testing.T) {
 	expect("/.env", "test-password", 404)
 	if status, err := in.replay(1); err != nil || status != "200 OK" {
 		t.Fatal(status, err)
+	}
+
+	jar, _ := cookiejar.New(nil)
+	web.Jar = jar
+	res, err := web.PostForm("http://"+public+"/_login", url.Values{"password": {"test-password"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.Contains(string(page), "notes.txt") || strings.Contains(string(page), ".env") {
+		t.Fatalf("login: %d %s", res.StatusCode, page)
 	}
 
 	// Restart the relay: the client must come back by itself.

@@ -3,7 +3,6 @@
 Share files from your own computer with people anywhere. Your files are not uploaded to a storage service.
 
 [![Download for Windows](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge)](https://github.com/yourname/tunnel/releases/latest/download/tunnel-windows.zip)
-[![Download for macOS](https://img.shields.io/badge/Download-macOS_Apple_silicon-000000?style=for-the-badge)](https://github.com/yourname/tunnel/releases/latest/download/tunnel-macos-apple.zip)
 [![Download for Linux](https://img.shields.io/badge/Download-Linux-E95420?style=for-the-badge)](https://github.com/yourname/tunnel/releases/latest/download/tunnel-linux.zip)
 
 Other computers: [Intel Mac](https://github.com/yourname/tunnel/releases/latest/download/tunnel-macos-intel.zip) · [ARM Linux](https://github.com/yourname/tunnel/releases/latest/download/tunnel-linux-arm.zip)

@@ -1,0 +1,4 @@
+shared/
+*.pem
+*.key
+*.exe

@@ -1,202 +1,104 @@
-// Command tunnel is a local-only demo of a reverse TCP tunnel.
+// Command tunnel shares a folder or local web app through your own relay.
 package main
 
 import (
-	"crypto/rand"
-	"fmt"
-	"io"
+	"crypto/tls"
+	"crypto/x509"
+	"flag"
 	"log"
 	"net"
+	"net/http"
 	"os"
-	"strings"
-	"sync"
 	"time"
 )
 
-// Loopback only: there is no authentication or TLS yet.
-const (
-	controlAddr = "127.0.0.1:7000"
-	publicAddr  = "127.0.0.1:8000"
-	timeout     = 10 * time.Second
-)
+const usage = `usage:
+  tunnel share <folder>
+  tunnel relay [-control addr] [-public addr] [-cert file -key file]
+  tunnel http  [-server host:port] [-ca file] <port>
+relay and http need TUNNEL_TOKEN; share needs TUNNEL_PASSWORD.`
 
 func main() {
+	if len(os.Args) < 2 {
+		log.Fatal(usage)
+	}
+	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
+	controlAddr := fs.String("control", "127.0.0.1:7000", "relay control address")
+	publicAddr := fs.String("public", "127.0.0.1:8000", "relay visitor address")
+	cert := fs.String("cert", "", "TLS certificate")
+	key := fs.String("key", "", "TLS key")
+	server := fs.String("server", "127.0.0.1:7000", "relay to connect to")
+	ca := fs.String("ca", "", "extra trusted certificate (self-signed relay)")
+	fs.Parse(os.Args[2:])
+
 	switch {
-	case len(os.Args) == 2 && os.Args[1] == "relay":
-		control, public := listen(controlAddr), listen(publicAddr)
-		log.Printf("visitors: http://%s", publicAddr)
-		serveRelay(control, public)
-	case len(os.Args) == 3 && os.Args[1] == "http":
-		log.Fatal(runClient(controlAddr, "127.0.0.1:"+os.Args[2]))
+	case os.Args[1] == "share" && fs.NArg() == 1:
+		h, err := shareHandler(fs.Arg(0), secret("TUNNEL_PASSWORD"))
+		check(err)
+		log.Print("sharing on http://127.0.0.1:3000 (user: guest)")
+		s := &http.Server{Addr: "127.0.0.1:3000", Handler: h, ReadHeaderTimeout: timeout}
+		log.Fatal(s.ListenAndServe())
+	case os.Args[1] == "relay":
+		token := secret("TUNNEL_TOKEN")
+		var conf *tls.Config
+		if *cert != "" {
+			c, err := tls.LoadX509KeyPair(*cert, *key)
+			check(err)
+			conf = &tls.Config{Certificates: []tls.Certificate{c}}
+		} else if !loopback(*controlAddr) || !loopback(*publicAddr) {
+			log.Fatal("a public address needs -cert and -key")
+		}
+		newRelay(listen(*controlAddr, conf), listen(*publicAddr, conf), token)
+		log.Print("relay running")
+		select {}
+	case os.Args[1] == "http" && fs.NArg() == 1:
+		c := &client{server: *server, token: secret("TUNNEL_TOKEN")}
+		if !loopback(*server) {
+			c.tls = &tls.Config{}
+			if *ca != "" {
+				pem, err := os.ReadFile(*ca)
+				check(err)
+				c.tls.RootCAs = x509.NewCertPool()
+				c.tls.RootCAs.AppendCertsFromPEM(pem)
+			}
+		}
+		in, err := newInspector("127.0.0.1:" + fs.Arg(0))
+		check(err)
+		c.local = in.addr
+		go in.console(os.Stdin, os.Stdout)
+		c.run()
 	default:
-		fmt.Println("usage: tunnel relay | tunnel http <port>")
-		os.Exit(2)
+		log.Fatal(usage)
 	}
 }
 
-func listen(addr string) net.Listener {
-	l, err := net.Listen("tcp", addr)
+const timeout = 10 * time.Second
+
+func check(err error) {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+func secret(name string) string {
+	s := os.Getenv(name)
+	if len(s) < 12 || len(s) > 128 {
+		log.Fatalf("set %s to 12-128 characters", name)
+	}
+	return s
+}
+
+func loopback(addr string) bool {
+	host, _, _ := net.SplitHostPort(addr)
+	ip := net.ParseIP(host)
+	return host == "localhost" || ip != nil && ip.IsLoopback()
+}
+
+func listen(addr string, conf *tls.Config) net.Listener {
+	l, err := net.Listen("tcp", addr)
+	check(err)
+	if conf != nil {
+		return tls.NewListener(l, conf)
+	}
 	return l
-}
-
-// readLine reads one byte at a time so no tunnelled data is swallowed.
-func readLine(c net.Conn) (string, error) {
-	var line []byte
-	b := make([]byte, 1)
-	for len(line) < 256 {
-		if _, err := io.ReadFull(c, b); err != nil {
-			return "", err
-		}
-		if b[0] == '\n' {
-			return string(line), nil
-		}
-		line = append(line, b[0])
-	}
-	return "", fmt.Errorf("line too long")
-}
-
-type relay struct {
-	mu      sync.Mutex
-	client  net.Conn
-	pending map[string]net.Conn // visitors waiting for a data connection
-}
-
-func serveRelay(control, public net.Listener) {
-	r := &relay{pending: map[string]net.Conn{}}
-	go accept(public, r.visitor)
-	accept(control, r.control)
-}
-
-func accept(l net.Listener, handle func(net.Conn)) {
-	for {
-		c, err := l.Accept()
-		if err != nil {
-			return
-		}
-		go handle(c)
-	}
-}
-
-func (r *relay) control(c net.Conn) {
-	c.SetReadDeadline(time.Now().Add(timeout))
-	line, err := readLine(c)
-	if err != nil {
-		c.Close()
-		return
-	}
-	c.SetReadDeadline(time.Time{})
-
-	if id, ok := strings.CutPrefix(line, "DATA "); ok {
-		if v := r.take(id); v != nil {
-			pipe(v, c)
-		} else {
-			c.Close()
-		}
-		return
-	}
-
-	r.mu.Lock()
-	if line != "HELLO" || r.client != nil {
-		r.mu.Unlock()
-		c.Close()
-		return
-	}
-	r.client = c
-	fmt.Fprintln(c, "OK")
-	r.mu.Unlock()
-	log.Print("client connected")
-
-	io.Copy(io.Discard, c) // blocks until the client goes away
-	r.mu.Lock()
-	r.client = nil
-	r.mu.Unlock()
-	c.Close()
-	log.Print("client disconnected")
-}
-
-func (r *relay) visitor(v net.Conn) {
-	id := rand.Text()
-
-	r.mu.Lock()
-	if r.client == nil {
-		r.mu.Unlock()
-		v.Close()
-		return
-	}
-	r.pending[id] = v
-	r.client.SetWriteDeadline(time.Now().Add(timeout))
-	fmt.Fprintln(r.client, "OPEN "+id)
-	r.mu.Unlock()
-
-	time.AfterFunc(timeout, func() {
-		if v := r.take(id); v != nil {
-			v.Close()
-		}
-	})
-}
-
-func (r *relay) take(id string) net.Conn {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	v := r.pending[id]
-	delete(r.pending, id)
-	return v
-}
-
-func runClient(server, local string) error {
-	c, err := net.Dial("tcp", server)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	fmt.Fprintln(c, "HELLO")
-	if line, err := readLine(c); err != nil || line != "OK" {
-		return fmt.Errorf("relay refused the connection")
-	}
-	log.Printf("forwarding to %s", local)
-
-	for {
-		line, err := readLine(c)
-		if err != nil {
-			return fmt.Errorf("lost relay: %w", err)
-		}
-		if id, ok := strings.CutPrefix(line, "OPEN "); ok {
-			go open(server, local, id)
-		}
-	}
-}
-
-func open(server, local, id string) {
-	app, err := net.Dial("tcp", local)
-	if err != nil {
-		log.Print(err)
-		return // the relay times the visitor out
-	}
-	data, err := net.Dial("tcp", server)
-	if err != nil {
-		log.Print(err)
-		app.Close()
-		return
-	}
-	fmt.Fprintln(data, "DATA "+id)
-	pipe(app, data)
-}
-
-// pipe copies both ways, closing each direction separately.
-func pipe(a, b net.Conn) {
-	var wg sync.WaitGroup
-	wg.Add(2)
-	copyHalf := func(dst, src net.Conn) {
-		defer wg.Done()
-		io.Copy(dst, src)
-		dst.(*net.TCPConn).CloseWrite()
-	}
-	go copyHalf(a, b)
-	go copyHalf(b, a)
-	wg.Wait()
-	a.Close()
-	b.Close()
 }

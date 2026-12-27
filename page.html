@@ -10,7 +10,7 @@
 body{margin:0;padding:24px 16px;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px #0001;margin:auto;max-width:760px;padding:24px}
 .login{max-width:360px;margin-top:14vh;text-align:center}
-input,button{font:inherit;border-radius:10px;border:1px solid var(--line);padding:11px 14px;background:transparent;color:inherit}
+select,input,button{font:inherit;border-radius:10px;border:1px solid var(--line);padding:11px 14px;background:transparent;color:inherit}
 input{width:100%}
 button{cursor:pointer}
 .login button{width:100%;margin-top:12px;background:var(--accent);border:0;color:var(--card);font-weight:600}
@@ -36,15 +36,24 @@ a:hover{color:var(--accent)}
 <button>Sign in</button>
 </form>
 </main>
+{{else if .Shared}}
+<main class="card">
+<h1>Share link ready</h1>
+<p class="dim">Anyone with this link can download this one file until it expires or you restart sharing.</p>
+<input id="link" readonly value="{{.Shared}}" aria-label="Share link">
+<p><button onclick="link.select();navigator.clipboard&&navigator.clipboard.writeText(link.value)">Copy</button> <a href="/">← Back</a></p>
+</main>
+<script>link.value=new URL(link.value,location.origin).href</script>
 {{else}}
 <main class="card">
 <header><div><h1>Shared files</h1><div class="dim">{{.Path}}</div></div>
 <form method="post" action="/_logout"><button>Sign out</button></form></header>
 <p><input type="search" id="q" aria-label="Search this folder" placeholder="Search this folder…"></p>
-{{if .Sub}}<a href="../">← Back</a>{{end}}
+{{if .Sub}}<a href="../">← Back</a> · {{end}}<a class="get" href="/_zip?d={{.Dir}}">Download folder as ZIP</a>
 <ul>
 {{range .Entries}}<li><span>{{if .Dir}}📁{{else}}📄{{end}}</span>
-<div><a href="{{.Link}}">{{.Name}}</a><div class="dim">{{if not .Dir}}{{.Size}} · {{end}}{{.Date}}</div></div>
+<div><a href="{{.Link}}">{{.Name}}</a><div class="dim">{{if not .Dir}}{{.Size}} · {{end}}{{.Date}}</div>{{if not .Dir}}<div class="dim">SHA-256: {{if .Sum}}{{.Sum}}{{else}}calculating, refresh shortly{{end}}</div>
+<form method="post" action="/_share"><input type="hidden" name="file" value="{{.Path}}"><select name="hours" aria-label="Link lifetime"><option value="1">1 hour</option><option value="24" selected>24 hours</option><option value="168">7 days</option></select> <button>Share link</button></form>{{end}}</div>
 {{if not .Dir}}<a class="get" href="{{.Link}}" download>Download</a>{{end}}</li>
 {{else}}<li class="dim">This folder is empty.</li>
 {{end}}</ul>

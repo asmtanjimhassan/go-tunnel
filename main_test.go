@@ -1,18 +1,22 @@
 package main
 
 import (
+	"archive/zip"
+	"html"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestShareThroughTunnel(t *testing.T) {
+	logFile = ""
 	dir := t.TempDir()
 	os.WriteFile(dir+"/notes.txt", []byte("hello"), 0o600)
 	os.WriteFile(dir+"/.env", []byte("secret"), 0o600)
@@ -73,6 +77,28 @@ func TestShareThroughTunnel(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 200 || !strings.Contains(string(page), "notes.txt") || strings.Contains(string(page), ".env") {
 		t.Fatalf("login: %d %s", res.StatusCode, page)
+	}
+
+	res, err = web.PostForm("http://"+public+"/_share", url.Values{"file": {"notes.txt"}, "hours": {"1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ = io.ReadAll(res.Body)
+	res.Body.Close()
+	m := regexp.MustCompile(`value="(/_s/[^"]+)"`).FindSubmatch(page)
+	if m == nil {
+		t.Fatalf("no link: %s", page)
+	}
+	link := html.UnescapeString(string(m[1]))
+	web.Jar = nil // a friend who has only the link
+	if code, body := get(link, "wrong"); code != 200 || body != "hello" {
+		t.Fatal("link:", code, body)
+	}
+	expect(link+"0", "wrong", 403)
+	_, zipped := get("/_zip?d=.", "test-password")
+	z, err := zip.NewReader(strings.NewReader(zipped), int64(len(zipped)))
+	if err != nil || len(z.File) != 1 || z.File[0].Name != "notes.txt" {
+		t.Fatal("zip:", err)
 	}
 
 	// Restart the relay: the client must come back by itself.

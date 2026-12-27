@@ -3,20 +3,18 @@ package main
 
 import (
 	"crypto/tls"
-	"crypto/x509"
 	"flag"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"time"
 )
 
 const usage = `usage:
-  tunnel share <folder>
+  tunnel share [-cloudflare | -server host:7000] <folder>
   tunnel relay [-control addr] [-public addr] [-cert file -key file]
   tunnel http  [-server host:port] [-ca file] <port>
-relay and http need TUNNEL_TOKEN; share needs TUNNEL_PASSWORD.`
+relay and http need TUNNEL_TOKEN; share uses TUNNEL_PASSWORD, or makes one up.`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -27,17 +25,21 @@ func main() {
 	publicAddr := fs.String("public", "127.0.0.1:8000", "relay visitor address")
 	cert := fs.String("cert", "", "TLS certificate")
 	key := fs.String("key", "", "TLS key")
-	server := fs.String("server", "127.0.0.1:7000", "relay to connect to")
+	server := new(string)
+	if os.Args[1] != "share" {
+		server = fs.String("server", "127.0.0.1:7000", "relay to connect to")
+	}
 	ca := fs.String("ca", "", "extra trusted certificate (self-signed relay)")
+	cloudflare := fs.Bool("cloudflare", false, "publish through a Cloudflare quick tunnel")
+	remote := ""
+	if os.Args[1] == "share" {
+		fs.StringVar(&remote, "server", "", "your relay, host:7000")
+	}
 	fs.Parse(os.Args[2:])
 
 	switch {
 	case os.Args[1] == "share" && fs.NArg() == 1:
-		h, err := shareHandler(fs.Arg(0), secret("TUNNEL_PASSWORD"))
-		check(err)
-		log.Print("sharing on http://127.0.0.1:3000 (user: guest)")
-		s := &http.Server{Addr: "127.0.0.1:3000", Handler: h, ReadHeaderTimeout: timeout}
-		log.Fatal(s.ListenAndServe())
+		share(fs.Arg(0), *cloudflare, remote, *ca)
 	case os.Args[1] == "relay":
 		token := secret("TUNNEL_TOKEN")
 		var conf *tls.Config
@@ -53,15 +55,7 @@ func main() {
 		select {}
 	case os.Args[1] == "http" && fs.NArg() == 1:
 		c := &client{server: *server, token: secret("TUNNEL_TOKEN")}
-		if !loopback(*server) {
-			c.tls = &tls.Config{}
-			if *ca != "" {
-				pem, err := os.ReadFile(*ca)
-				check(err)
-				c.tls.RootCAs = x509.NewCertPool()
-				c.tls.RootCAs.AppendCertsFromPEM(pem)
-			}
-		}
+		c.tls = clientTLS(*server, *ca)
 		in, err := newInspector("127.0.0.1:" + fs.Arg(0))
 		check(err)
 		c.local = in.addr

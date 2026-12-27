@@ -24,9 +24,14 @@ jobs:
         with:
           go-version-file: go.mod
       - run: |
-          for t in linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64; do
-            ext=""; [ "${t%/*}" = windows ] && ext=.exe
-            CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -o "dist/tunnel-${t%/*}-${t#*/}$ext" .
+          for t in windows/amd64/windows darwin/arm64/macos-apple darwin/amd64/macos-intel linux/amd64/linux linux/arm64/linux-arm; do
+            IFS=/ read -r os arch name <<< "$t"
+            ext=""; if [ "$os" = windows ]; then ext=.exe; fi
+            mkdir -p "build/$name/tunnel/shared" dist
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -o "build/$name/tunnel/tunnel$ext" .
+            cp README.md "build/$name/tunnel/"
+            echo "Put the files you want to share in this folder." > "build/$name/tunnel/shared/put-files-here.txt"
+            (cd "build/$name" && zip -qr "../../dist/tunnel-$name.zip" tunnel)
           done
           gh release create "$GITHUB_REF_NAME" dist/*
         env:

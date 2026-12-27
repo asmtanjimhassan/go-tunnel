@@ -2,3 +2,7 @@ shared/
 *.pem
 *.key
 *.exe
+*.log
+*.env
+tunnel
+tunnel-linux

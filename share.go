@@ -1,9 +1,12 @@
 package main
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/hex"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -11,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,13 +26,13 @@ var pageHTML string
 var page = template.Must(template.New("page").Parse(pageHTML))
 
 type entry struct {
-	Name, Link, Size, Date string
-	Dir                    bool
+	Name, Link, Size, Date, Path, Sum string
+	Dir                               bool
 }
 
 type view struct {
 	Login, Failed, Sub bool
-	Path               string
+	Path, Dir, Shared  string
 	Entries            []entry
 }
 
@@ -41,7 +45,13 @@ func shareHandler(dir, password string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	files := http.FileServerFS(root.FS())
+	sums := newHasher(root)
+	key := []byte(rand.Text()) // new on every start, so restarting revokes links
+	sign := func(name, expiry string) string {
+		m := hmac.New(sha256.New, key)
+		m.Write([]byte(name + "\n" + expiry))
+		return hex.EncodeToString(m.Sum(nil))
+	}
 	var mu sync.Mutex
 	sessions := map[string]time.Time{} // id -> expiry
 
@@ -78,6 +88,18 @@ func shareHandler(dir, password string) (http.Handler, error) {
 			return
 		}
 
+		if name, ok := strings.CutPrefix(r.URL.Path, "/_s/"); ok {
+			e, sig := r.URL.Query().Get("e"), r.URL.Query().Get("s")
+			until, _ := strconv.ParseInt(e, 10, 64)
+			if !visible(name) || !hmac.Equal([]byte(sig), []byte(sign(name, e))) || time.Now().Unix() > until {
+				http.Error(w, "this link is invalid or has expired", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Content-Disposition", "attachment")
+			serveFile(w, r, root, name, "link")
+			return
+		}
+
 		cookie, _ := r.Cookie("session")
 		logged := false
 		if cookie != nil {
@@ -102,6 +124,18 @@ func shareHandler(dir, password string) (http.Handler, error) {
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/_share" {
+			name := r.PostFormValue("file")
+			hours, _ := strconv.Atoi(r.PostFormValue("hours"))
+			if !visible(name) || hours < 1 || hours > 168 {
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			e := strconv.FormatInt(time.Now().Add(time.Duration(hours)*time.Hour).Unix(), 10)
+			u := url.URL{Path: "/_s/" + name, RawQuery: url.Values{"e": {e}, "s": {sign(name, e)}}.Encode()}
+			render(w, http.StatusOK, view{Shared: u.String()})
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "read only", http.StatusMethodNotAllowed)
 			return
@@ -111,13 +145,32 @@ func shareHandler(dir, password string) (http.Handler, error) {
 			return
 		}
 
+		if r.URL.Path == "/_zip" {
+			d := r.URL.Query().Get("d")
+			if d != "." && !visible(d) {
+				http.NotFound(w, r)
+				return
+			}
+			serveZip(w, r, root, d)
+			return
+		}
+
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		if name == "" {
 			name = "."
 		}
-		info, err := fs.Stat(root.FS(), name)
-		if err != nil || !info.IsDir() || !strings.HasSuffix(r.URL.Path, "/") {
-			files.ServeHTTP(w, r) // files (resumable), redirects and errors
+		info, err := root.Stat(name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if !info.IsDir() {
+			serveFile(w, r, root, name, "password")
+			return
+		}
+		if !strings.HasSuffix(r.URL.Path, "/") {
+			u := url.URL{Path: "/" + name + "/"}
+			http.Redirect(w, r, u.String(), http.StatusSeeOther)
 			return
 		}
 		list, err := fs.ReadDir(root.FS(), name)
@@ -125,7 +178,7 @@ func shareHandler(dir, password string) (http.Handler, error) {
 			http.Error(w, "cannot read folder", http.StatusInternalServerError)
 			return
 		}
-		v := view{Path: r.URL.Path, Sub: name != "."}
+		v := view{Path: r.URL.Path, Dir: name, Sub: name != "."}
 		for _, d := range list {
 			i, err := d.Info()
 			if err != nil || strings.HasPrefix(d.Name(), ".") {
@@ -137,12 +190,22 @@ func shareHandler(dir, password string) (http.Handler, error) {
 				link.Path += "/"
 			} else {
 				e.Size = size(i.Size())
+				e.Path = path.Join(name, d.Name())
+				if i.Mode().IsRegular() {
+					e.Sum = sums.get(e.Path, i)
+				}
 			}
 			e.Link = link.String()
 			v.Entries = append(v.Entries, e)
 		}
 		render(w, http.StatusOK, v)
 	}), nil
+}
+
+// visible reports whether name is a clean relative path with no hidden parts.
+func visible(name string) bool {
+	return fs.ValidPath(name) && name != "." && !strings.HasPrefix(name, ".") &&
+		!strings.Contains(name, "/.") && !strings.Contains(name, `\`)
 }
 
 func size(n int64) string {

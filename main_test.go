@@ -20,10 +20,11 @@ func TestShareThroughTunnel(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(dir+"/notes.txt", []byte("hello"), 0o600)
 	os.WriteFile(dir+"/.env", []byte("secret"), 0o600)
-	h, err := shareHandler(dir, "test-password")
+	h, folder, err := shareHandler(dir, "test-password")
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer folder.Close() // Windows cannot delete an open folder
 	app := httptest.NewServer(h)
 	defer app.Close()
 	in, err := newInspector(app.Listener.Addr().String())

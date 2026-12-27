@@ -36,7 +36,7 @@ func share(dir string, cloudflare bool, server, ca string) {
 	} else {
 		password = secret("TUNNEL_PASSWORD")
 	}
-	h, err := shareHandler(dir, password)
+	h, _, err := shareHandler(dir, password) // open until exit
 	check(err)
 	l := listen("127.0.0.1:0", nil)
 	local := l.Addr().(*net.TCPAddr).String()

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -40,10 +41,10 @@ const session = 12 * time.Hour
 
 // shareHandler serves a folder read-only. Browsers log in with a form;
 // tools such as curl use basic auth. os.Root stops links escaping the folder.
-func shareHandler(dir, password string) (http.Handler, error) {
+func shareHandler(dir, password string) (http.Handler, io.Closer, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sums := newHasher(root)
 	key := []byte(rand.Text()) // new on every start, so restarting revokes links
@@ -199,7 +200,7 @@ func shareHandler(dir, password string) (http.Handler, error) {
 			v.Entries = append(v.Entries, e)
 		}
 		render(w, http.StatusOK, v)
-	}), nil
+	}), root, nil
 }
 
 // visible reports whether name is a clean relative path with no hidden parts.

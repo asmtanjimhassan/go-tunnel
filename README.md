@@ -1,20 +1,41 @@
-# tunnel
+<div align="center">
 
-Share files from your own computer with people anywhere. Your files are not uploaded to a storage service.
+# 🚀 go-tunnel
 
-[![Download for Windows](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge)](https://github.com/yourname/tunnel/releases/latest/download/tunnel-windows.zip)
-[![Download for macOS](https://img.shields.io/badge/Download-macOS_Apple_silicon-000000?style=for-the-badge)](https://github.com/yourname/tunnel/releases/latest/download/tunnel-macos-apple.zip)
-[![Download for Linux](https://img.shields.io/badge/Download-Linux-E95420?style=for-the-badge)](https://github.com/yourname/tunnel/releases/latest/download/tunnel-linux.zip)
+### Your computer is the cloud.
 
-Other computers: [Intel Mac](https://github.com/yourname/tunnel/releases/latest/download/tunnel-macos-intel.zip) · [ARM Linux](https://github.com/yourname/tunnel/releases/latest/download/tunnel-linux-arm.zip)
+**Send big files straight from your own PC to anyone, anywhere.**<br>
+No uploading first. No account. Just a link and a password.
+
+<a href="https://github.com/asmtanjimhassan/go-tunnel/releases/latest/download/tunnel-windows.zip"><img src="https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge" alt="Download for Windows"></a>
+<a href="https://github.com/asmtanjimhassan/go-tunnel/releases/latest/download/tunnel-macos-apple.zip"><img src="https://img.shields.io/badge/Download-macOS-000000?style=for-the-badge&logo=apple" alt="Download for macOS"></a>
+<a href="https://github.com/asmtanjimhassan/go-tunnel/releases/latest/download/tunnel-linux.zip"><img src="https://img.shields.io/badge/Download-Linux-E95420?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux"></a>
+
+<sub><a href="https://github.com/asmtanjimhassan/go-tunnel/releases/latest/download/tunnel-macos-intel.zip">Intel Mac</a> · <a href="https://github.com/asmtanjimhassan/go-tunnel/releases/latest/download/tunnel-linux-arm.zip">ARM Linux</a></sub>
+
+[Quick start](#quick-start) · [Features](#features) · [How it works](#how-it-works) · [Security](#security)
+
+</div>
+
+---
+
+## Why tunnel?
+
+Uploading hundreds of files to cloud storage takes time and space. With go-tunnel, they stay where they are
+and users download them directly from your computer, through a relay.
 
 ## Features
 
-- Password-protected web page that works on phones and computers
-- Resumable downloads, and whole folders as ZIP
-- Links to a single file that expire
-- SHA-256 checksums and a download log
-- Optional self-hosted relay
+| | |
+|---|---|
+| 🔒 **Password protected** | A clean sign-in page for your users |
+| 📱 **Works on any device** | Phone or computer, just a browser |
+| ⏯️ **Resumable downloads** | Continue an interrupted file instead of restarting |
+| ⏳ **Expiring links** | Share one file without sharing your password |
+| 📦 **Folder download** | Get a whole folder as a ZIP |
+| ✅ **Checksums** | Verify that files arrived intact |
+| 📋 **Download log** | See what was downloaded and when |
+| 🏠 **Self-hostable** | Run your own relay when you want full control |
 
 ## How it works
 
@@ -103,7 +124,7 @@ For a fixed address, run the relay on an Ubuntu server with a public IP (64-bit 
 3. Sign in with `ssh root@SERVER_IP`, then run:
 
         apt update && apt install -y certbot unzip
-        curl -LO https://github.com/yourname/tunnel/releases/latest/download/tunnel-linux.zip
+        curl -LO https://github.com/asmtanjimhassan/go-tunnel/releases/latest/download/tunnel-linux.zip
         unzip tunnel-linux.zip
         install -m 755 tunnel/tunnel /usr/local/bin/tunnel
         certbot certonly --standalone -d NAME.duckdns.org
